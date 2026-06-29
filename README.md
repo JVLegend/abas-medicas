@@ -1,91 +1,104 @@
-# Tab Out
+# Abas Médicas
 
-**Keep tabs on your tabs.**
+**Extensão Chrome criada e adaptada por João Victor para organizar abas abertas com lógica de trabalho médico.**
 
-Tab Out is a Chrome extension that replaces your new tab page with a dashboard of everything you have open. Tabs are grouped by domain, with homepages (Gmail, X, LinkedIn, etc.) pulled into their own group. Close tabs with a satisfying swoosh + confetti.
+Abas Médicas transforma a nova aba do Chrome em uma visão clínica das páginas abertas. Em vez de mostrar uma lista genérica de sites, a extensão reconhece padrões comuns da rotina médica e agrupa abas por contexto: prontuário eletrônico, operadoras de saúde, agenda, teleconsulta, congressos, associações médicas, publicações, certificações, protocolos, medicamentos, pesquisa clínica e apoio por IA.
 
-No server. No account. No external API calls. Just a Chrome extension.
+A ideia é simples: quando o médico abre muitas abas durante atendimento, estudo, auditoria, autorização de convênio ou organização de eventos, o navegador vira uma mesa cheia de papéis. O Abas Médicas reorganiza essa mesa automaticamente.
 
----
+## Autoria
 
-## Install with a coding agent
+Projeto criado, adaptado e mantido por **João Victor**.
 
-Send your coding agent (Claude Code, Codex, etc.) this repo and say **"install this"**:
+Este repositório é o ponto de partida de uma ferramenta própria, voltada para fluxo de trabalho médico real. A intenção é evoluir continuamente os agrupamentos, a interface, os termos clínicos e os casos de uso conforme a rotina de consultório, hospital, pesquisa e gestão médica.
 
-```
-https://github.com/zarazhangrui/tab-out
-```
+## Para Quem
 
-The agent will walk you through it. Takes about 1 minute.
+- Médicos em consultório ou clínica.
+- Médicos que alternam entre prontuário, agenda, teleconsulta e convênios.
+- Pesquisadores clínicos que mantêm artigos, guidelines e bases abertas.
+- Médicos que acompanham congressos, eventos, sociedades e certificações.
+- Profissionais que usam IA como apoio para organização, estudo e documentação clínica.
 
----
+## O Que Ele Reconhece
 
-## Features
+- **Prontuário eletrônico**: páginas com sinais de PEP/EHR/EMR, evolução, prescrição, anamnese, paciente, laudo, exame, receita e sistemas clínicos.
+- **Operadoras de saúde**: convênios, planos de saúde, TISS, autorização, elegibilidade, glosa, reembolso e portais de operadoras.
+- **Agenda e teleconsulta**: calendário, Google Meet, Zoom, Teams e páginas de consulta online.
+- **Congressos e eventos médicos**: inscrições, simpósios, jornadas, webinars, workshops e eventos de atualização.
+- **Associações médicas**: conselhos, sociedades médicas, CFM/CRM, AMB e entidades de especialidade.
+- **Publicações e certificações**: PubMed, periódicos, Lattes, ORCID, educação médica continuada e certificações.
+- **Pesquisa e evidência clínica**: guidelines, estudos clínicos, revisões sistemáticas, trials e meta-análises.
+- **Protocolos e medicamentos**: condutas, bulas, doses, diretrizes, UpToDate, DynaMed e bases de referência.
+- **IA e apoio diagnóstico**: ferramentas de IA usadas para raciocínio, resumo, orientação ou documentação.
+- **Administração clínica**: dados públicos, sistemas governamentais, CNES, e-SUS, notas e gestão operacional.
 
-- **See all your tabs at a glance** on a clean grid, grouped by domain
-- **Homepages group** pulls Gmail inbox, X home, YouTube, LinkedIn, GitHub homepages into one card
-- **Close tabs with style** with swoosh sound + confetti burst
-- **Duplicate detection** flags when you have the same page open twice, with one-click cleanup
-- **Click any tab to jump to it** across windows, no new tab opened
-- **Save for later** bookmark tabs to a checklist before closing them
-- **Localhost grouping** shows port numbers next to each tab so you can tell your vibe coding projects apart
-- **Expandable groups** show the first 8 tabs with a clickable "+N more"
-- **100% local** your data never leaves your machine
-- **Pure Chrome extension** no server, no Node.js, no npm, no setup beyond loading the extension
+## Recursos
 
----
+- Agrupamento automático das abas abertas por contexto médico.
+- Tema claro e escuro com preferência salva no navegador.
+- Tipografia própria com Manrope na interface e Fraunces nos títulos/números.
+- Fontes maiores, cantos arredondados e microanimações leves para leitura confortável em tela de trabalho.
+- Lista **Revisar depois** para salvar páginas importantes antes de fechar.
+- Detecção de abas duplicadas com ação rápida para manter uma cópia.
+- Ações diretas para focar, salvar ou fechar abas.
+- Movimento discreto em hover: cards elevam levemente, linhas de abas deslizam e ícones respondem sem distrair.
+- Funcionamento local, sem servidor e sem conta.
 
-## Manual Setup
+## Privacidade
 
-**1. Clone the repo**
+O Abas Médicas usa permissões do Chrome para ler as abas abertas e montar a visão clínica localmente. A lista **Revisar depois** fica em `chrome.storage.local`.
 
-```bash
-git clone https://github.com/zarazhangrui/tab-out.git
-```
+Nenhum dado é enviado para servidor externo. A extensão não faz upload de abas, histórico, nomes de pacientes, páginas clínicas ou qualquer conteúdo sensível.
 
-**2. Load the Chrome extension**
+## Instalação Para Teste Local
 
-1. Open Chrome and go to `chrome://extensions`
-2. Enable **Developer mode** (top-right toggle)
-3. Click **Load unpacked**
-4. Navigate to the `extension/` folder inside the cloned repo and select it
+1. Abra o Chrome em `chrome://extensions`.
+2. Ative **Developer mode**.
+3. Clique em **Load unpacked**.
+4. Selecione a pasta:
 
-**3. Open a new tab**
-
-You'll see Tab Out.
-
----
-
-## How it works
-
-```
-You open a new tab
-  -> Tab Out shows your open tabs grouped by domain
-  -> Homepages (Gmail, X, etc.) get their own group at the top
-  -> Click any tab title to jump to it
-  -> Close groups you're done with (swoosh + confetti)
-  -> Save tabs for later before closing them
+```text
+/Users/iaparamedicos/Documents/GitHub/abas-medicas/extension
 ```
 
-Everything runs inside the Chrome extension. No external server, no API calls, no data sent anywhere. Saved tabs are stored in `chrome.storage.local`.
+5. Abra uma nova aba. A tela do **Abas Médicas** aparecerá lendo suas abas atuais.
 
----
+Abrir o arquivo `extension/index.html` diretamente no navegador não permite ler abas reais, por limitação de segurança do Chrome. Para testar de verdade, use a instalação como extensão.
 
-## Tech stack
+## Estrutura do Projeto
 
-| What | How |
-|------|-----|
-| Extension | Chrome Manifest V3 |
-| Storage | chrome.storage.local |
-| Sound | Web Audio API (synthesized, no files) |
-| Animations | CSS transitions + JS confetti particles |
+```text
+extension/
+  manifest.json      Configuração da extensão Chrome
+  index.html         Estrutura visual da nova aba
+  style.css          Temas, layout e tipografia
+  app.js             Leitura das abas, agrupamento clínico e interações
+  background.js      Badge da extensão com contagem de abas
+  icons/             Ícones da extensão
+```
 
----
+## Como Evoluir
 
-## License
+Os próximos passos naturais são:
 
-MIT
+- Adicionar regras específicas para sistemas de prontuário usados no Brasil.
+- Melhorar reconhecimento de operadoras e portais TISS.
+- Criar grupos por especialidade médica.
+- Permitir regras personalizadas por médico ou clínica.
+- Criar modo de plantão, modo consultório e modo pesquisa.
+- Preparar empacotamento para publicação na Chrome Web Store.
 
----
+## Publicação Como Extensão Chrome
 
-Built by [Zara](https://x.com/zarazhangrui)
+Sim, é possível transformar este projeto em uma extensão publicada no Chrome. Tecnicamente ele já é uma extensão Chrome Manifest V3. Para publicar, será necessário:
+
+- revisar nome, descrição, ícones e screenshots;
+- preparar política de privacidade;
+- empacotar a pasta `extension/`;
+- criar uma conta de desenvolvedor no Chrome Web Store Developer Dashboard;
+- enviar para revisão seguindo as políticas atuais da Chrome Web Store.
+
+## Licença
+
+Este projeto mantém os avisos de licença aplicáveis no arquivo `LICENSE`.

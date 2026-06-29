@@ -1,96 +1,50 @@
-# AGENTS.md -- Tab Out: Setup & Onboarding Guide for Coding Agents
+# AGENTS.md -- Abas Médicas
 
-You're installing **Tab Out** for the user. Your job is not just to set it up -- it's to get them excited about using it.
+Este repositório contém o **Abas Médicas**, extensão Chrome criada e adaptada por **João Victor** para organizar abas abertas a partir da lógica de trabalho médico.
 
----
+## Objetivo
 
-## Step 0 -- Introduce the product
+Transformar a nova aba do Chrome em uma visão clínica das abas abertas, agrupando conteúdos por contexto:
 
-Before doing anything technical, tell the user what they're about to get:
+- Prontuário eletrônico
+- Operadoras de saúde
+- Agenda e teleconsulta
+- Congressos e eventos médicos
+- Associações médicas
+- Publicações e certificações
+- Pesquisa e evidência clínica
+- Protocolos e medicamentos
+- IA e apoio diagnóstico
+- Administração clínica
 
-> **Tab Out** replaces your new tab page with a clean dashboard of everything you have open, grouped by domain.
->
-> Here's what makes it great:
-> - **See all your open tabs at a glance** grouped by domain on a grid
-> - **Homepages group** pulls Gmail, X, LinkedIn, YouTube, GitHub homepages into one card for easy cleanup
-> - **Close tabs with style** satisfying swoosh sound + confetti burst
-> - **Duplicate detection** flags when you have the same page open twice
-> - **Click any tab title to jump to it** even across different Chrome windows
-> - **Save for later** bookmark individual tabs to a checklist before closing them
-> - **100% local** no server, no accounts, no data sent anywhere
->
-> It's just a Chrome extension. Setup takes about 1 minute.
+## Diretrizes de Produto
 
----
+- Usar português do Brasil.
+- Escrever para médicos, não para desenvolvedores genéricos.
+- Priorizar privacidade, leitura rápida e utilidade em contexto clínico.
+- Não adicionar servidor, conta ou telemetria sem decisão explícita.
+- Manter o app leve: extensão Chrome pura, Manifest V3, sem build obrigatório.
+- Ao adicionar regras de agrupamento, preferir padrões claros por domínio, caminho de URL e título da aba.
 
-## Step 1 -- Clone the repo
+## Instalação Local
 
-```bash
-git clone https://github.com/zarazhangrui/tab-out.git
-cd tab-out
+Carregar a pasta abaixo em `chrome://extensions` com **Developer mode** ativo:
+
+```text
+/Users/iaparamedicos/Documents/GitHub/abas-medicas/extension
 ```
 
----
+Abrir `extension/index.html` diretamente não lê abas reais, porque `chrome.tabs` só funciona dentro da extensão.
 
-## Step 2 -- Install the Chrome extension
+## Arquivos Principais
 
-This is the one step that requires manual action from the user. Make it as easy as possible.
+- `extension/manifest.json`: configuração da extensão.
+- `extension/index.html`: estrutura da nova aba.
+- `extension/style.css`: temas claro/escuro, layout e tipografia.
+- `extension/app.js`: leitura das abas, agrupamento clínico, ações e persistência.
+- `extension/background.js`: badge com contagem de abas.
+- `README.md`: explicação do produto para médicos e orientações de uso.
 
-**First**, print the full path to the `extension/` folder:
-```bash
-echo "Extension folder: $(cd extension && pwd)"
-```
+## Privacidade
 
-**Then**, copy the `extension/` folder path to their clipboard:
-- macOS: `cd extension && pwd | pbcopy && echo "Path copied to clipboard"`
-- Linux: `cd extension && pwd | xclip -selection clipboard 2>/dev/null || echo "Path: $(pwd)"`
-- Windows: `cd extension && echo %CD% | clip`
-
-**Then**, open the extensions page:
-```bash
-open "chrome://extensions"
-```
-
-**Then**, walk the user through it step by step:
-
-> I've copied the extension folder path to your clipboard. Now:
->
-> 1. You should see Chrome's extensions page. In the **top-right corner**, toggle on **Developer mode** (it's a switch).
-> 2. Once Developer mode is on, you'll see a button called **"Load unpacked"** appear in the top-left. Click it.
-> 3. A file picker will open. **Press Cmd+Shift+G** (Mac) or **Ctrl+L** (Windows/Linux) to open the "Go to folder" bar, then **paste** the path I copied (Cmd+V / Ctrl+V) and press Enter.
-> 4. Click **"Select"** or **"Open"** and the extension will install.
->
-> You should see "Tab Out" appear in your extensions list.
-
-**Also**, open the file browser directly to the extension folder as a fallback:
-- macOS: `open extension/`
-- Linux: `xdg-open extension/`
-- Windows: `explorer extension\\`
-
----
-
-## Step 3 -- Show them around
-
-Once the extension is loaded:
-
-> You're all set! Open a **new tab** and you'll see Tab Out.
->
-> Here's how it works:
-> 1. **Your open tabs are grouped by domain** in a grid layout.
-> 2. **Homepages** (Gmail inbox, X home, YouTube, etc.) are in their own group at the top.
-> 3. **Click any tab title** to jump directly to that tab.
-> 4. **Click the X** next to any tab to close just that one (with swoosh + confetti).
-> 5. **Click "Close all N tabs"** on a group to close the whole thing.
-> 6. **Duplicate tabs** are flagged with an amber "(2x)" badge. Click "Close duplicates" to keep one copy.
-> 7. **Save a tab for later** by clicking the bookmark icon before closing it. Saved tabs appear in the sidebar.
->
-> That's it! No server to run, no config files. Everything works right away.
-
----
-
-## Key Facts
-
-- Tab Out is a pure Chrome extension. No server, no Node.js, no npm.
-- Saved tabs are stored in `chrome.storage.local` (persists across sessions).
-- 100% local. No data is sent to any external service.
-- To update: `cd tab-out && git pull`, then reload the extension in `chrome://extensions`.
+A extensão lê abas abertas via `chrome.tabs` e salva itens de revisão em `chrome.storage.local`. Não enviar dados de abas, pacientes, prontuários ou histórico para serviços externos sem aprovação explícita.
