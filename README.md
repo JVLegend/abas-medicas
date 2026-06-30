@@ -36,8 +36,13 @@ Este repositório é o ponto de partida de uma ferramenta própria, voltada para
 ## Recursos
 
 - Agrupamento automático das abas abertas por contexto médico.
+- Layout em cockpit com grupos à esquerda, abas no centro e inteligência clínica à direita.
+- Painel **Foco agora** com as abas mais relevantes para retomar atendimento, estudo ou gestão.
+- Painel **Limpeza sugerida** para duplicadas, excesso de abas, operadoras, comunicação e eventos.
+- Status por aba: `Prontuário`, `Resolver`, `Responder`, `Estudar`, `Assistir`, `Revisar` e `Fechar provável`.
+- Busca global por prontuário, convênio, guideline, evento ou domínio.
 - Tema claro e escuro com preferência salva no navegador.
-- Tipografia própria com Manrope na interface e Fraunces nos títulos/números.
+- Tipografia com fontes de sistema, sem dependência remota, para evitar bloqueios de CSP no Chrome.
 - Fontes maiores, cantos arredondados e microanimações leves para leitura confortável em tela de trabalho.
 - Lista **Revisar depois** para salvar páginas importantes antes de fechar.
 - Detecção de abas duplicadas com ação rápida para manter uma cópia.

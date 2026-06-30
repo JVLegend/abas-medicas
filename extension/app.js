@@ -260,6 +260,14 @@ async function saveTabForLater(tab) {
  * Splits into active (not completed) and archived (completed).
  */
 async function getSavedTabs() {
+  if (
+    typeof chrome === 'undefined' ||
+    !chrome.storage ||
+    !chrome.storage.local
+  ) {
+    return { active: [], archived: [] };
+  }
+
   const { deferred = [] } = await chrome.storage.local.get('deferred');
   const visible = deferred.filter(t => !t.dismissed);
   return {
@@ -491,7 +499,7 @@ function checkAndShowEmptyState() {
         </svg>
       </div>
       <div class="empty-title">Fila limpa.</div>
-      <div class="empty-subtitle">Nenhuma aba clínica pendente por agora.</div>
+      <div class="empty-subtitle">Nenhuma aba de atendimento, pesquisa ou gestão clínica pendente por agora.</div>
     </div>
   `;
 
@@ -504,8 +512,18 @@ function renderExtensionOnlyState() {
   const openTabsMissionsEl   = document.getElementById('openTabsMissions');
   const openTabsSectionCount = document.getElementById('openTabsSectionCount');
   const openTabsSectionTitle = document.getElementById('openTabsSectionTitle');
+  const workspaceSidebar     = document.getElementById('workspaceSidebar');
+  const focusPanel           = document.getElementById('focusPanel');
+  const cleanupPanel         = document.getElementById('cleanupPanel');
+  const statusSummary        = document.getElementById('statusSummary');
+  const dashboardColumns     = document.getElementById('dashboardColumns');
 
   if (!openTabsSection || !openTabsMissionsEl) return;
+  if (dashboardColumns) dashboardColumns.classList.add('no-live-data');
+  if (workspaceSidebar) workspaceSidebar.style.display = 'none';
+  if (focusPanel) focusPanel.style.display = 'none';
+  if (cleanupPanel) cleanupPanel.style.display = 'none';
+  if (statusSummary) statusSummary.innerHTML = '<span>Instale como extensão para ler abas reais</span>';
 
   if (openTabsSectionTitle) openTabsSectionTitle.textContent = 'Instale como extensão';
   if (openTabsSectionCount) openTabsSectionCount.textContent = '0 abas lidas';
@@ -551,9 +569,9 @@ function timeAgo(dateStr) {
  */
 function getGreeting() {
   const hour = new Date().getHours();
-  if (hour < 12) return 'Bom dia, doutor';
-  if (hour < 17) return 'Boa tarde, doutor';
-  return 'Boa noite, doutor';
+  if (hour < 12) return 'Bom dia, médico';
+  if (hour < 17) return 'Boa tarde, médico';
+  return 'Boa noite, médico';
 }
 
 /**
@@ -634,9 +652,11 @@ const FRIENDLY_DOMAINS = {
   'developer.mozilla.org':'MDN',
   'arxiv.org':            'arXiv',
   'www.arxiv.org':        'arXiv',
+  'scholar.google.com':    'Google Scholar',
   'pubmed.ncbi.nlm.nih.gov':'PubMed',
   'www.ncbi.nlm.nih.gov':  'NCBI',
-  'scholar.google.com':    'Google Scholar',
+  'clinicaltrials.gov':    'ClinicalTrials.gov',
+  'www.cochranelibrary.com':'Cochrane Library',
   'www.uptodate.com':      'UpToDate',
   'uptodate.com':          'UpToDate',
   'dynamed.com':           'DynaMed',
@@ -645,15 +665,11 @@ const FRIENDLY_DOMAINS = {
   'www.medscape.com':      'Medscape',
   'consultaremedios.com.br':'Consulta Remédios',
   'portal.cfm.org.br':     'CFM',
-  'www.gov.br':            'Gov.br',
+  'amb.org.br':            'AMB',
+  'lattes.cnpq.br':        'Lattes',
+  'orcid.org':             'ORCID',
   'datasus.saude.gov.br':  'DATASUS',
-  'www.gov.br/saude':      'Ministério da Saúde',
-  'huggingface.co':       'Hugging Face',
-  'www.huggingface.co':   'Hugging Face',
-  'producthunt.com':      'Product Hunt',
-  'www.producthunt.com':  'Product Hunt',
-  'xiaohongshu.com':      'RedNote',
-  'www.xiaohongshu.com':  'RedNote',
+  'www.gov.br':            'Gov.br',
   'local-files':          'Arquivos locais',
 };
 
@@ -776,6 +792,18 @@ const ICONS = {
    IN-MEMORY STORE FOR OPEN-TAB GROUPS
    ---------------------------------------------------------------- */
 let domainGroups = [];
+let activeGroupFilter = 'all';
+let activeSearchQuery = '';
+
+const TAB_STATUS = {
+  code:    { label: 'Prontuário', className: 'status-code', score: 95 },
+  execute: { label: 'Resolver', className: 'status-execute', score: 88 },
+  respond: { label: 'Responder', className: 'status-respond', score: 84 },
+  read:    { label: 'Estudar', className: 'status-read', score: 76 },
+  watch:   { label: 'Assistir', className: 'status-watch', score: 58 },
+  review:  { label: 'Revisar', className: 'status-review', score: 68 },
+  close:   { label: 'Fechar provável', className: 'status-close', score: 30 },
+};
 
 
 /* ----------------------------------------------------------------
@@ -801,6 +829,221 @@ function getRealTabs() {
   });
 }
 
+function escapeHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getGroupKey(group) {
+  return group.groupKey || group.domain;
+}
+
+function getGroupConfig(groupKey) {
+  return CLINICAL_GROUPS.find(group => group.groupKey === groupKey) || null;
+}
+
+function parseTabUrl(tab) {
+  try { return new URL(tab.url || ''); }
+  catch { return null; }
+}
+
+function getTabHostname(tab) {
+  const parsed = parseTabUrl(tab);
+  return parsed ? parsed.hostname : '';
+}
+
+function isLocalDevelopment(tab) {
+  const parsed = parseTabUrl(tab);
+  if (!parsed) return false;
+  return ['localhost', '127.0.0.1', '0.0.0.0'].includes(parsed.hostname) || parsed.hostname.endsWith('.local');
+}
+
+function detectTabStatus(tab, groupKey = '') {
+  const parsed = parseTabUrl(tab);
+  const hostname = normalizeForMatch(parsed ? parsed.hostname : '');
+  const pathname = normalizeForMatch(parsed ? parsed.pathname : '');
+  const text = normalizeForMatch(`${hostname} ${pathname} ${tab.title || ''}`);
+
+  if (
+    groupKey === 'clinical-ehr' ||
+    text.includes('prontuario') ||
+    text.includes('paciente') ||
+    text.includes('evolucao') ||
+    text.includes('prescricao') ||
+    text.includes('anamnese') ||
+    text.includes('laudo')
+  ) return TAB_STATUS.code;
+
+  if (
+    groupKey === 'clinical-operators' ||
+    groupKey === 'clinical-admin' ||
+    text.includes('autorizacao') ||
+    text.includes('elegibilidade') ||
+    text.includes('glosa') ||
+    text.includes('reembolso') ||
+    text.includes('nota fiscal') ||
+    text.includes('datasus')
+  ) return TAB_STATUS.execute;
+
+  if (
+    groupKey === 'clinical-messaging' ||
+    hostname.includes('mail.google') ||
+    hostname.includes('whatsapp') ||
+    hostname.includes('teams')
+  ) return TAB_STATUS.respond;
+
+  if (
+    groupKey === 'clinical-research' ||
+    groupKey === 'clinical-publications' ||
+    hostname.includes('pubmed') ||
+    hostname.includes('ncbi') ||
+    hostname.includes('scholar') ||
+    text.includes('guideline') ||
+    text.includes('trial') ||
+    text.includes('meta-analysis') ||
+    text.includes('artigo')
+  ) return TAB_STATUS.read;
+
+  if (
+    groupKey === 'clinical-events' ||
+    hostname.includes('youtube') ||
+    hostname.includes('coursera') ||
+    hostname.includes('udemy') ||
+    hostname.includes('sympla') ||
+    text.includes('webinar') ||
+    text.includes('congresso')
+  ) return TAB_STATUS.watch;
+
+  if (text.includes('shorts') || text.includes('reels') || text.includes('tiktok')) {
+    return TAB_STATUS.close;
+  }
+
+  if (groupKey === 'clinical-ai' || groupKey === 'clinical-protocols' || groupKey === 'clinical-associations') return TAB_STATUS.review;
+  return TAB_STATUS.review;
+}
+
+function getTabLabel(tab, groupDomain = '') {
+  let label = cleanTitle(smartTitle(stripTitleNoise(tab.title || ''), tab.url), groupDomain);
+  try {
+    const parsed = new URL(tab.url);
+    if (parsed.hostname === 'localhost' && parsed.port) label = `${parsed.port} ${label}`;
+  } catch {}
+  return label || tab.url || 'Aba sem título';
+}
+
+function tabMatchesSearch(tab, query, groupLabel = '') {
+  if (!query) return true;
+  const haystack = normalizeForMatch(`${tab.title || ''} ${tab.url || ''} ${groupLabel}`);
+  return haystack.includes(normalizeForMatch(query));
+}
+
+function getFilteredGroups(groups) {
+  return groups
+    .filter(group => activeGroupFilter === 'all' || getGroupKey(group) === activeGroupFilter)
+    .map(group => ({
+      ...group,
+      tabs: (group.tabs || []).filter(tab => tabMatchesSearch(tab, activeSearchQuery, group.label || friendlyDomain(group.domain))),
+    }))
+    .filter(group => group.tabs.length > 0);
+}
+
+function getDuplicateUrlEntries(tabs) {
+  const counts = {};
+  for (const tab of tabs) {
+    if (!tab.url) continue;
+    counts[tab.url] = (counts[tab.url] || 0) + 1;
+  }
+  return Object.entries(counts).filter(([, count]) => count > 1);
+}
+
+function scoreFocusTab(tab, groupKey = '') {
+  const status = detectTabStatus(tab, groupKey);
+  const parsed = parseTabUrl(tab);
+  const text = normalizeForMatch(`${parsed ? parsed.hostname : ''} ${parsed ? parsed.pathname : ''} ${tab.title || ''}`);
+  let score = status.score;
+  if (tab.active) score += 20;
+  if (text.includes('paciente') || text.includes('prontuario') || text.includes('autorizacao') || text.includes('laudo')) score += 12;
+  if (text.includes('guideline') || text.includes('pubmed') || text.includes('protocolo')) score += 8;
+  if (text.includes('shorts') || text.includes('reels') || text.includes('tiktok')) score -= 24;
+  return score;
+}
+
+function buildCleanupInsights(realTabs, groups) {
+  const insights = [];
+  const duplicateEntries = getDuplicateUrlEntries(realTabs);
+  const duplicateExtras = duplicateEntries.reduce((sum, [, count]) => sum + count - 1, 0);
+
+  if (duplicateExtras > 0) {
+    insights.push({
+      tone: 'warning',
+      title: `${duplicateExtras} aba${duplicateExtras !== 1 ? 's' : ''} duplicada${duplicateExtras !== 1 ? 's' : ''}`,
+      detail: 'Dá para manter uma cópia de cada URL e reduzir ruído imediatamente.',
+      action: 'dedup',
+      urls: duplicateEntries.map(([url]) => url),
+    });
+  }
+
+  if (realTabs.length >= 35) {
+    insights.push({
+      tone: 'danger',
+      title: `${realTabs.length} abas abertas`,
+      detail: 'Sessão clínica muito carregada. Priorize atendimento, autorizações e revisão antes de abrir mais contexto.',
+      action: 'none',
+    });
+  }
+
+  const groupByKey = Object.fromEntries(groups.map(group => [getGroupKey(group), group]));
+  const ehrCount = groupByKey['clinical-ehr'] ? groupByKey['clinical-ehr'].tabs.length : 0;
+  if (ehrCount >= 5) {
+    insights.push({
+      tone: 'info',
+      title: `${ehrCount} abas de prontuário`,
+      detail: 'Confira se são pacientes diferentes ou telas repetidas antes de seguir atendimento.',
+      action: 'filter',
+      groupKey: 'clinical-ehr',
+    });
+  }
+
+  const messagingCount = groupByKey['clinical-messaging'] ? groupByKey['clinical-messaging'].tabs.length : 0;
+  if (messagingCount >= 4) {
+    insights.push({
+      tone: 'info',
+      title: `${messagingCount} abas de comunicação`,
+      detail: 'Separe um bloco para responder pacientes, equipe ou secretaria.',
+      action: 'filter',
+      groupKey: 'clinical-messaging',
+    });
+  }
+
+  const operatorCount = groupByKey['clinical-operators'] ? groupByKey['clinical-operators'].tabs.length : 0;
+  if (operatorCount >= 3) {
+    insights.push({
+      tone: 'warning',
+      title: `${operatorCount} abas de operadoras`,
+      detail: 'Agrupe autorizações, elegibilidade e glosas para não misturar fluxos.',
+      action: 'filter',
+      groupKey: 'clinical-operators',
+    });
+  }
+
+  const eventCount = groupByKey['clinical-events'] ? groupByKey['clinical-events'].tabs.length : 0;
+  if (eventCount >= 3) {
+    insights.push({
+      tone: 'info',
+      title: `${eventCount} abas de eventos`,
+      detail: 'Pode valer salvar inscrições/certificados em Revisar depois e limpar a sessão.',
+      action: 'filter',
+      groupKey: 'clinical-events',
+    });
+  }
+
+  return insights.slice(0, 5);
+}
+
 /**
  * checkTabOutDupes()
  *
@@ -821,25 +1064,180 @@ function checkTabOutDupes() {
   }
 }
 
+function renderWorkspaceSidebar(groups, realTabs, cleanupItems) {
+  const sidebar = document.getElementById('workspaceSidebar');
+  if (!sidebar) return;
+
+  if (!canReadChromeTabs || groups.length === 0) {
+    sidebar.style.display = 'none';
+    return;
+  }
+
+  const counts = {};
+  for (const group of groups) counts[getGroupKey(group)] = (group.tabs || []).length;
+
+  const buttons = [
+    `<button class="group-nav-item ${activeGroupFilter === 'all' ? 'active' : ''}" data-action="filter-group" data-group-key="all">
+      <span class="group-nav-icon">ALL</span>
+      <span class="group-nav-text">Todos</span>
+      <span class="group-nav-count">${realTabs.length}</span>
+    </button>`,
+    ...CLINICAL_GROUPS
+      .filter(group => counts[group.groupKey])
+      .map(group => `
+        <button class="group-nav-item ${activeGroupFilter === group.groupKey ? 'active' : ''}" data-action="filter-group" data-group-key="${group.groupKey}">
+          <span class="group-nav-icon">${escapeHtml(group.groupIcon || group.groupShort || 'DS')}</span>
+          <span class="group-nav-text">${escapeHtml(group.groupShort || group.groupLabel)}</span>
+          <span class="group-nav-count">${counts[group.groupKey]}</span>
+        </button>`)
+  ].join('');
+
+  sidebar.innerHTML = `
+    <div class="sidebar-title">Workspace</div>
+    <div class="group-nav">${buttons}</div>
+    <div class="sidebar-footnote">${cleanupItems.length} alerta${cleanupItems.length !== 1 ? 's' : ''} de organização</div>
+  `;
+  sidebar.style.display = 'block';
+}
+
+function renderStatusSummary(realTabs) {
+  const summary = document.getElementById('statusSummary');
+  if (!summary) return;
+
+  if (!canReadChromeTabs) {
+    summary.innerHTML = '<span>Extensão não carregada</span>';
+    return;
+  }
+
+  const statusCounts = {};
+  for (const group of domainGroups) {
+    for (const tab of group.tabs || []) {
+      const status = detectTabStatus(tab, getGroupKey(group));
+      statusCounts[status.label] = (statusCounts[status.label] || 0) + 1;
+    }
+  }
+
+  const top = Object.entries(statusCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([label, count]) => `<span>${count} ${escapeHtml(label)}</span>`)
+    .join('');
+
+  summary.innerHTML = top || `<span>${realTabs.length} abas organizadas</span>`;
+}
+
+function renderFocusPanel(realTabs, groups) {
+  const panel = document.getElementById('focusPanel');
+  if (!panel) return;
+
+  if (!canReadChromeTabs || realTabs.length === 0) {
+    panel.style.display = 'none';
+    return;
+  }
+
+  const candidates = [];
+  for (const group of groups) {
+    const groupKey = getGroupKey(group);
+    for (const tab of group.tabs || []) {
+      candidates.push({ tab, groupKey, groupLabel: group.label || friendlyDomain(group.domain) });
+    }
+  }
+
+  const focusTabs = candidates
+    .sort((a, b) => scoreFocusTab(b.tab, b.groupKey) - scoreFocusTab(a.tab, a.groupKey))
+    .slice(0, 4);
+
+  const items = focusTabs.map(({ tab, groupKey, groupLabel }) => {
+    const status = detectTabStatus(tab, groupKey);
+    const label = getTabLabel(tab, groupKey);
+    const safeUrl = escapeHtml(tab.url || '');
+    const safeTitle = escapeHtml(label);
+    const hostname = getTabHostname(tab);
+    const faviconUrl = hostname ? `https://www.google.com/s2/favicons?domain=${hostname}&sz=16` : '';
+
+    return `
+      <div class="focus-item">
+        ${faviconUrl ? `<img class="focus-favicon" src="${faviconUrl}" alt="" onerror="this.style.display='none'">` : ''}
+        <div class="focus-info">
+          <button class="focus-title" data-action="focus-tab" data-tab-url="${safeUrl}" title="${safeTitle}">${safeTitle}</button>
+          <div class="focus-meta">
+            <span>${escapeHtml(groupLabel)}</span>
+            <span class="tab-status-pill ${status.className}">${status.label}</span>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <div class="panel-header">
+      <h2>Foco agora</h2>
+      <span>${focusTabs.length}</span>
+    </div>
+    <div class="focus-list">${items}</div>
+  `;
+  panel.style.display = 'block';
+}
+
+function renderCleanupPanel(cleanupItems) {
+  const panel = document.getElementById('cleanupPanel');
+  if (!panel) return;
+
+  if (!canReadChromeTabs || cleanupItems.length === 0) {
+    panel.style.display = 'none';
+    return;
+  }
+
+  const items = cleanupItems.map(item => {
+    let actionHtml = '';
+    if (item.action === 'dedup') {
+      const urls = (item.urls || []).map(url => encodeURIComponent(url)).join(',');
+      actionHtml = `<button class="cleanup-action" data-action="dedup-keep-one" data-dupe-urls="${urls}">Resolver</button>`;
+    } else if (item.action === 'filter') {
+      actionHtml = `<button class="cleanup-action" data-action="filter-group" data-group-key="${escapeHtml(item.groupKey)}">Ver</button>`;
+    }
+
+    return `
+      <div class="cleanup-item cleanup-${item.tone}">
+        <div>
+          <div class="cleanup-title">${escapeHtml(item.title)}</div>
+          <div class="cleanup-detail">${escapeHtml(item.detail)}</div>
+        </div>
+        ${actionHtml}
+      </div>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <div class="panel-header">
+      <h2>Limpeza sugerida</h2>
+      <span>${cleanupItems.length}</span>
+    </div>
+    <div class="cleanup-list">${items}</div>
+  `;
+  panel.style.display = 'block';
+}
+
 
 /* ----------------------------------------------------------------
    OVERFLOW CHIPS ("+N more" expand button in domain cards)
    ---------------------------------------------------------------- */
 
-function buildOverflowChips(hiddenTabs, urlCounts = {}) {
+function buildOverflowChips(hiddenTabs, urlCounts = {}, group = {}) {
+  const groupKey = getGroupKey(group);
   const hiddenChips = hiddenTabs.map(tab => {
-    const label    = cleanTitle(smartTitle(stripTitleNoise(tab.title || ''), tab.url), '');
+    const label    = getTabLabel(tab, group.domain || '');
+    const status   = detectTabStatus(tab, groupKey);
     const count    = urlCounts[tab.url] || 1;
     const dupeTag  = count > 1 ? ` <span class="chip-dupe-badge">(${count}x)</span>` : '';
     const chipClass = count > 1 ? ' chip-has-dupes' : '';
-    const safeUrl   = (tab.url || '').replace(/"/g, '&quot;');
-    const safeTitle = label.replace(/"/g, '&quot;');
+    const safeUrl   = escapeHtml(tab.url || '');
+    const safeTitle = escapeHtml(label);
     let domain = '';
     try { domain = new URL(tab.url).hostname; } catch {}
     const faviconUrl = domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=16` : '';
     return `<div class="page-chip clickable${chipClass}" data-action="focus-tab" data-tab-url="${safeUrl}" title="${safeTitle}">
       ${faviconUrl ? `<img class="chip-favicon" src="${faviconUrl}" alt="" onerror="this.style.display='none'">` : ''}
-      <span class="chip-text">${label}</span>${dupeTag}
+      <span class="chip-text">${safeTitle}</span>${dupeTag}
+      <span class="tab-status-pill ${status.className}">${status.label}</span>
       <div class="chip-actions">
         <button class="chip-action chip-save" data-action="defer-single-tab" data-tab-url="${safeUrl}" data-tab-title="${safeTitle}" title="Revisar depois">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0Z" /></svg>
@@ -874,6 +1272,9 @@ function renderDomainCard(group) {
   const tabCount  = tabs.length;
   const isLanding = group.domain === '__landing-pages__';
   const stableId  = 'domain-' + group.domain.replace(/[^a-z0-9]/g, '-');
+  const groupKey  = getGroupKey(group);
+  const groupConfig = getGroupConfig(groupKey);
+  const groupTitle = isLanding ? 'Portais de entrada' : (group.label || friendlyDomain(group.domain));
 
   // Count duplicates (exact URL match)
   const urlCounts = {};
@@ -905,23 +1306,20 @@ function renderDomainCard(group) {
   const extraCount  = uniqueTabs.length - visibleTabs.length;
 
   const pageChips = visibleTabs.map(tab => {
-    let label = cleanTitle(smartTitle(stripTitleNoise(tab.title || ''), tab.url), group.domain);
-    // For localhost tabs, prepend port number so you can tell projects apart
-    try {
-      const parsed = new URL(tab.url);
-      if (parsed.hostname === 'localhost' && parsed.port) label = `${parsed.port} ${label}`;
-    } catch {}
+    const label    = getTabLabel(tab, group.domain);
+    const status   = detectTabStatus(tab, groupKey);
     const count    = urlCounts[tab.url];
     const dupeTag  = count > 1 ? ` <span class="chip-dupe-badge">(${count}x)</span>` : '';
     const chipClass = count > 1 ? ' chip-has-dupes' : '';
-    const safeUrl   = (tab.url || '').replace(/"/g, '&quot;');
-    const safeTitle = label.replace(/"/g, '&quot;');
+    const safeUrl   = escapeHtml(tab.url || '');
+    const safeTitle = escapeHtml(label);
     let domain = '';
     try { domain = new URL(tab.url).hostname; } catch {}
     const faviconUrl = domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=16` : '';
     return `<div class="page-chip clickable${chipClass}" data-action="focus-tab" data-tab-url="${safeUrl}" title="${safeTitle}">
       ${faviconUrl ? `<img class="chip-favicon" src="${faviconUrl}" alt="" onerror="this.style.display='none'">` : ''}
-      <span class="chip-text">${label}</span>${dupeTag}
+      <span class="chip-text">${safeTitle}</span>${dupeTag}
+      <span class="tab-status-pill ${status.className}">${status.label}</span>
       <div class="chip-actions">
         <button class="chip-action chip-save" data-action="defer-single-tab" data-tab-url="${safeUrl}" data-tab-title="${safeTitle}" title="Revisar depois">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0Z" /></svg>
@@ -931,7 +1329,7 @@ function renderDomainCard(group) {
         </button>
       </div>
     </div>`;
-  }).join('') + (extraCount > 0 ? buildOverflowChips(uniqueTabs.slice(8), urlCounts) : '');
+  }).join('') + (extraCount > 0 ? buildOverflowChips(uniqueTabs.slice(8), urlCounts, group) : '');
 
   let actionsHtml = `
     <button class="action-btn close-tabs" data-action="close-domain-tabs" data-domain-id="${stableId}">
@@ -952,7 +1350,8 @@ function renderDomainCard(group) {
       <div class="status-bar"></div>
       <div class="mission-content">
         <div class="mission-top">
-          <span class="mission-name">${isLanding ? 'Portais de entrada' : (group.label || friendlyDomain(group.domain))}</span>
+          ${groupConfig ? `<span class="mission-icon">${escapeHtml(groupConfig.groupIcon || groupConfig.groupShort || 'DS')}</span>` : ''}
+          <span class="mission-name">${escapeHtml(groupTitle)}</span>
           ${tabBadge}
           ${dupeBadge}
         </div>
@@ -1074,118 +1473,106 @@ function renderArchiveItem(item) {
 }
 
 /* ----------------------------------------------------------------
-   CLINICAL GROUPING — opinionated defaults for a doctor's workflow
+   CLINICAL GROUPING — opinionated defaults for medical workflow
    ---------------------------------------------------------------- */
 
 const CLINICAL_GROUPS = [
   {
     groupKey: 'clinical-ehr',
     groupLabel: 'Prontuário eletrônico',
-    keywords: [
-      'prontuario', 'prontuário', 'paciente', 'patient', 'evolucao', 'evolução',
-      'prescricao', 'prescrição', 'anamnese', 'soap', 'receituario', 'receituário',
-      'atestado', 'laudo', 'resultado de exame', 'exames do paciente',
-    ],
-    hostIncludes: [
-      'prontuario', 'prontuário', 'ehr', 'emr', 'pep', 'pacs', 'ris',
-      'tasy', 'mv', 'pixeon', 'feegow', 'clinicorp', 'doctoralia',
-      'memed', 'ninsaude', 'iclinic',
-    ],
+    groupShort: 'Prontuário',
+    groupIcon: 'PEP',
+    hostIncludes: ['prontuario', 'ehr', 'emr', 'pep', 'pacs', 'ris', 'tasy', 'pixeon', 'feegow', 'clinicorp', 'doctoralia', 'memed', 'ninsaude', 'iclinic', 'mv'],
+    keywords: ['prontuario', 'prontuário', 'paciente', 'patient', 'evolucao', 'evolução', 'prescricao', 'prescrição', 'anamnese', 'soap', 'receituario', 'receituário', 'atestado', 'laudo', 'resultado de exame', 'exames do paciente'],
   },
   {
     groupKey: 'clinical-schedule',
     groupLabel: 'Agenda e teleconsulta',
+    groupShort: 'Agenda',
+    groupIcon: 'CAL',
     hostnames: ['calendar.google.com', 'meet.google.com', 'zoom.us', 'teams.microsoft.com'],
-    keywords: ['agenda', 'teleconsulta', 'consulta online', 'retorno', 'meet', 'zoom', 'teams'],
+    hostIncludes: ['agenda', 'teleconsulta', 'telemedicina', 'consultaonline'],
+    keywords: ['agenda', 'teleconsulta', 'consulta online', 'retorno', 'meet', 'zoom', 'teams', 'horário', 'horario'],
   },
   {
     groupKey: 'clinical-operators',
     groupLabel: 'Operadoras de saúde',
-    hostIncludes: [
-      'unimed', 'amil', 'bradescosaude', 'bradesco-saude', 'sulamerica',
-      'sulamerica-saude', 'hapvida', 'notredame', 'intermedica', 'gndi',
-      'porto-saude', 'portoseguro', 'assim', 'goldencross', 'careplus',
-      'omint', 'preventsenior', 'ans.gov',
-    ],
-    keywords: [
-      'operadora', 'operadoras', 'operador', 'operadores', 'convênio', 'convenio', 'plano de saúde', 'plano de saude',
-      'guia tiss', 'tiss', 'autorização', 'autorizacao', 'elegibilidade',
-      'glosa', 'reembolso', 'sinistro',
-    ],
-  },
-  {
-    groupKey: 'clinical-events',
-    groupLabel: 'Congressos e eventos médicos',
-    hostnames: ['www.sympla.com.br', 'sympla.com.br', 'www.eventbrite.com', 'eventbrite.com', 'www.even3.com.br', 'even3.com.br'],
-    hostIncludes: ['congresso', 'congress', 'evento', 'eventos', 'symposium', 'summit', 'conference'],
-    keywords: [
-      'congresso', 'congress', 'simpósio', 'simposio', 'jornada médica',
-      'jornada medica', 'webinar', 'workshop', 'imersão', 'imersao',
-      'evento médico', 'evento medico', 'inscrição', 'inscricao', 'certificado do evento',
-    ],
-  },
-  {
-    groupKey: 'clinical-associations',
-    groupLabel: 'Associações médicas',
-    hostnames: ['portal.cfm.org.br', 'amb.org.br'],
-    hostIncludes: [
-      'cfm', 'crm', 'cremesp', 'amb', 'sbo', 'sbc', 'sbot', 'sbp', 'sbd',
-      'sbn', 'sbmfc', 'abramed', 'abramede', 'abp', 'sbcm', 'sboc', 'febrasgo',
-    ],
-    keywords: [
-      'associação médica', 'associacao medica', 'sociedade brasileira',
-      'conselho federal de medicina', 'conselho regional de medicina',
-      'câmara técnica', 'camara tecnica',
-    ],
-  },
-  {
-    groupKey: 'clinical-publications',
-    groupLabel: 'Publicações e certificações',
-    hostnames: ['pubmed.ncbi.nlm.nih.gov', 'www.ncbi.nlm.nih.gov', 'scholar.google.com', 'lattes.cnpq.br', 'orcid.org'],
-    hostIncludes: [
-      'pubmed', 'ncbi', 'scielo', 'cochrane', 'nejm', 'thelancet',
-      'jamanetwork', 'bmj', 'nature', 'springer', 'elsevier', 'lattes',
-      'orcid', 'certificacao', 'certificação', 'cme', 'cpd',
-    ],
-    keywords: [
-      'publicação', 'publicacao', 'paper', 'artigo', 'journal', 'revista médica',
-      'revista medica', 'certificação', 'certificacao', 'cme', 'educação médica continuada',
-      'educacao medica continuada', 'currículo lattes', 'curriculo lattes',
-    ],
+    groupShort: 'Convênios',
+    groupIcon: 'ANS',
+    hostIncludes: ['unimed', 'amil', 'bradescosaude', 'bradesco-saude', 'sulamerica', 'sulamerica-saude', 'hapvida', 'notredame', 'intermedica', 'gndi', 'porto-saude', 'portoseguro', 'assim', 'goldencross', 'careplus', 'omint', 'preventsenior', 'ans.gov'],
+    keywords: ['operadora', 'operadoras', 'convênio', 'convenio', 'plano de saúde', 'plano de saude', 'guia tiss', 'tiss', 'autorização', 'autorizacao', 'elegibilidade', 'glosa', 'reembolso', 'sinistro'],
   },
   {
     groupKey: 'clinical-research',
     groupLabel: 'Pesquisa e evidência clínica',
-    hostnames: ['arxiv.org'],
-    hostIncludes: ['clinicaltrials', 'evidence', 'guideline', 'trialsjournal'],
-    keywords: [
-      'guideline', 'trial', 'randomized', 'review', 'meta-analysis',
-      'revisão sistemática', 'revisao sistematica', 'estudo clínico',
-      'estudo clinico', 'evidência clínica', 'evidencia clinica',
-    ],
+    groupShort: 'Evidência',
+    groupIcon: 'RCT',
+    hostnames: ['pubmed.ncbi.nlm.nih.gov', 'www.ncbi.nlm.nih.gov', 'scholar.google.com', 'clinicaltrials.gov', 'www.cochranelibrary.com', 'arxiv.org'],
+    hostIncludes: ['pubmed', 'ncbi', 'scielo', 'cochrane', 'clinicaltrials', 'evidence', 'guideline', 'trialsjournal', 'nejm', 'thelancet', 'jamanetwork', 'bmj'],
+    keywords: ['guideline', 'trial', 'randomized', 'review', 'meta-analysis', 'revisão sistemática', 'revisao sistematica', 'estudo clínico', 'estudo clinico', 'evidência clínica', 'evidencia clinica', 'paper', 'artigo'],
   },
   {
     groupKey: 'clinical-protocols',
     groupLabel: 'Protocolos e medicamentos',
+    groupShort: 'Condutas',
+    groupIcon: 'RX',
     hostnames: ['www.uptodate.com', 'uptodate.com', 'dynamed.com', 'www.dynamed.com', 'medscape.com', 'www.medscape.com', 'consultaremedios.com.br'],
-    hostIncludes: ['bulario', 'bulas', 'anvisa'],
-    keywords: ['protocolo', 'diretriz', 'guideline', 'dose', 'medicamento', 'bula', 'conduta'],
+    hostIncludes: ['bulario', 'bulas', 'anvisa', 'minhavida', 'msdmanuals'],
+    keywords: ['protocolo', 'diretriz', 'guideline', 'dose', 'medicamento', 'bula', 'conduta', 'posologia', 'interação medicamentosa', 'interacao medicamentosa'],
+  },
+  {
+    groupKey: 'clinical-messaging',
+    groupLabel: 'Comunicação clínica',
+    groupShort: 'Mensagens',
+    groupIcon: 'DM',
+    hostnames: ['mail.google.com', 'web.whatsapp.com', 'teams.microsoft.com', 'chat.google.com', 'telegram.org'],
+    hostIncludes: ['whatsapp', 'telegram', 'teams', 'slack', 'gmail'],
+    keywords: ['inbox', 'mensagem', 'chat', 'paciente', 'secretária', 'secretaria', 'clínica', 'clinica'],
+  },
+  {
+    groupKey: 'clinical-events',
+    groupLabel: 'Congressos e eventos médicos',
+    groupShort: 'Eventos',
+    groupIcon: 'EV',
+    hostnames: ['www.sympla.com.br', 'sympla.com.br', 'www.eventbrite.com', 'eventbrite.com', 'www.even3.com.br', 'even3.com.br'],
+    hostIncludes: ['congresso', 'congress', 'evento', 'eventos', 'symposium', 'summit', 'conference'],
+    keywords: ['congresso', 'congress', 'simpósio', 'simposio', 'jornada médica', 'jornada medica', 'webinar', 'workshop', 'imersão', 'imersao', 'evento médico', 'evento medico', 'inscrição', 'inscricao', 'certificado do evento'],
+  },
+  {
+    groupKey: 'clinical-associations',
+    groupLabel: 'Associações médicas',
+    groupShort: 'Entidades',
+    groupIcon: 'CRM',
+    hostnames: ['portal.cfm.org.br', 'amb.org.br'],
+    hostIncludes: ['cfm', 'crm', 'cremesp', 'amb', 'sbo', 'sbc', 'sbot', 'sbp', 'sbd', 'sbn', 'sbmfc', 'abramed', 'abramede', 'abp', 'sbcm', 'sboc', 'febrasgo'],
+    keywords: ['associação médica', 'associacao medica', 'sociedade brasileira', 'conselho federal de medicina', 'conselho regional de medicina', 'câmara técnica', 'camara tecnica'],
+  },
+  {
+    groupKey: 'clinical-publications',
+    groupLabel: 'Publicações e certificações',
+    groupShort: 'Publicações',
+    groupIcon: 'PUB',
+    hostnames: ['lattes.cnpq.br', 'orcid.org'],
+    hostIncludes: ['lattes', 'orcid', 'certificacao', 'certificação', 'cme', 'cpd', 'educacao-medica', 'educacaomedica'],
+    keywords: ['publicação', 'publicacao', 'journal', 'revista médica', 'revista medica', 'certificação', 'certificacao', 'cme', 'educação médica continuada', 'educacao medica continuada', 'currículo lattes', 'curriculo lattes'],
   },
   {
     groupKey: 'clinical-ai',
     groupLabel: 'IA e apoio diagnóstico',
-    hostnames: ['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com', 'claude.ai', 'www.claude.ai', 'gemini.google.com'],
-    keywords: ['diagnóstico', 'diagnostico', 'resumo clinico', 'resumo clínico', 'orientação', 'orientacao'],
+    groupShort: 'IA',
+    groupIcon: 'AI',
+    hostnames: ['chatgpt.com', 'www.chatgpt.com', 'chat.openai.com', 'claude.ai', 'www.claude.ai', 'gemini.google.com', 'perplexity.ai'],
+    hostIncludes: ['openai', 'anthropic', 'perplexity'],
+    keywords: ['diagnóstico', 'diagnostico', 'resumo clinico', 'resumo clínico', 'orientação', 'orientacao', 'hipótese diagnóstica', 'hipotese diagnostica'],
   },
   {
     groupKey: 'clinical-admin',
     groupLabel: 'Administração clínica',
-    hostnames: ['portal.cfm.org.br', 'datasus.saude.gov.br'],
-    hostIncludes: ['datasus', 'saude.gov', 'gov.br', 'cnes', 'e-sus', 'esus'],
-    keywords: [
-      'datasus', 'cnes', 'e-sus', 'esus', 'ministerio da saude',
-      'ministério da saúde', 'financeiro', 'nota fiscal', 'nfse',
-    ],
+    groupShort: 'Gestão',
+    groupIcon: 'ADM',
+    hostnames: ['datasus.saude.gov.br', 'www.gov.br', 'portal.cfm.org.br'],
+    hostIncludes: ['datasus', 'saude.gov', 'gov.br', 'cnes', 'e-sus', 'esus', 'nfse'],
+    keywords: ['datasus', 'cnes', 'e-sus', 'esus', 'ministerio da saude', 'ministério da saúde', 'financeiro', 'nota fiscal', 'nfse', 'gestão clínica', 'gestao clinica'],
   },
 ];
 
@@ -1204,16 +1591,19 @@ function matchClinicalGroup(tab) {
   catch { return null; }
 
   const hostname = normalizeForMatch(parsed.hostname);
+  const pathname = normalizeForMatch(parsed.pathname);
   const haystack = normalizeForMatch(`${parsed.hostname} ${parsed.pathname} ${tab.title || ''}`);
 
   return CLINICAL_GROUPS.find(group => {
     const hostnames = (group.hostnames || []).map(normalizeForMatch);
     const hostIncludes = (group.hostIncludes || []).map(normalizeForMatch);
+    const pathIncludes = (group.pathIncludes || []).map(normalizeForMatch);
     const keywords = (group.keywords || []).map(normalizeForMatch);
 
     return (
       hostnames.includes(hostname) ||
       hostIncludes.some(part => hostname.includes(part)) ||
+      pathIncludes.some(part => pathname.includes(part)) ||
       keywords.some(word => haystack.includes(word))
     );
   }) || null;
@@ -1245,26 +1635,25 @@ async function renderStaticDashboard() {
   // --- Fetch tabs ---
   await fetchOpenTabs();
   const realTabs = getRealTabs();
+  const dashboardColumns = document.getElementById('dashboardColumns');
 
   if (!canReadChromeTabs) {
     renderExtensionOnlyState();
     const statTabs = document.getElementById('statTabs');
     if (statTabs) statTabs.textContent = '—';
+    const statGroups = document.getElementById('statGroups');
+    if (statGroups) statGroups.textContent = '—';
+    const statCleanup = document.getElementById('statCleanup');
+    if (statCleanup) statCleanup.textContent = '—';
     await renderDeferredColumn();
     return;
   }
+  if (dashboardColumns) dashboardColumns.classList.remove('no-live-data');
 
   // --- Group tabs by domain ---
-  // Landing pages (Gmail inbox, portals, etc.) get their own special group
-  // so they can be closed together without affecting content tabs on the same domain.
+  // Optional local rules can still be injected before app.js,
+  // while defaults stay focused on clinical workflow categories.
   const LANDING_PAGE_PATTERNS = [
-    { hostname: 'mail.google.com', test: (p, h) =>
-        !h.includes('#inbox/') && !h.includes('#sent/') && !h.includes('#search/') },
-    { hostname: 'x.com',               pathExact: ['/home'] },
-    { hostname: 'www.linkedin.com',    pathExact: ['/'] },
-    { hostname: 'github.com',          pathExact: ['/'] },
-    { hostname: 'www.youtube.com',     pathExact: ['/'] },
-    // Merge personal patterns from config.local.js (if it exists)
     ...(typeof LOCAL_LANDING_PAGE_PATTERNS !== 'undefined' ? LOCAL_LANDING_PAGE_PATTERNS : []),
   ];
 
@@ -1291,7 +1680,7 @@ async function renderStaticDashboard() {
   const groupMap    = {};
   const landingTabs = [];
 
-  // Custom group rules from config.local.js (if any)
+  // Custom group rules injected locally (if any)
   const customGroups = typeof LOCAL_CUSTOM_GROUPS !== 'undefined' ? LOCAL_CUSTOM_GROUPS : [];
 
   // Check if a URL matches a custom group rule; returns the rule or null
@@ -1318,13 +1707,14 @@ async function renderStaticDashboard() {
         continue;
       }
 
-      const clinicalRule = matchClinicalGroup(tab);
-      if (clinicalRule) {
-        const key = clinicalRule.groupKey;
+      const workflowRule = matchClinicalGroup(tab);
+      if (workflowRule) {
+        const key = workflowRule.groupKey;
         if (!groupMap[key]) {
           groupMap[key] = {
             domain: key,
-            label: clinicalRule.groupLabel,
+            groupKey: key,
+            label: workflowRule.groupLabel,
             type: 'clinical',
             priority: CLINICAL_GROUPS.findIndex(group => group.groupKey === key),
             tabs: [],
@@ -1338,7 +1728,7 @@ async function renderStaticDashboard() {
       const customRule = matchCustomGroup(tab.url);
       if (customRule) {
         const key = customRule.groupKey;
-        if (!groupMap[key]) groupMap[key] = { domain: key, label: customRule.groupLabel, tabs: [] };
+        if (!groupMap[key]) groupMap[key] = { domain: key, groupKey: key, label: customRule.groupLabel, tabs: [] };
         groupMap[key].tabs.push(tab);
         continue;
       }
@@ -1386,6 +1776,14 @@ async function renderStaticDashboard() {
 
     return b.tabs.length - a.tabs.length;
   });
+  if (dashboardColumns) dashboardColumns.classList.toggle('no-live-data', domainGroups.length === 0);
+
+  const cleanupItems = buildCleanupInsights(realTabs, domainGroups);
+  const visibleGroups = getFilteredGroups(domainGroups);
+  renderWorkspaceSidebar(domainGroups, realTabs, cleanupItems);
+  renderFocusPanel(realTabs, domainGroups);
+  renderCleanupPanel(cleanupItems);
+  renderStatusSummary(realTabs);
 
   // --- Render domain cards ---
   const openTabsSection      = document.getElementById('openTabsSection');
@@ -1393,18 +1791,33 @@ async function renderStaticDashboard() {
   const openTabsSectionCount = document.getElementById('openTabsSectionCount');
   const openTabsSectionTitle = document.getElementById('openTabsSectionTitle');
 
-  if (domainGroups.length > 0 && openTabsSection) {
+  if (visibleGroups.length > 0 && openTabsSection) {
     if (openTabsSectionTitle) openTabsSectionTitle.textContent = 'Visão clínica das abas';
-    openTabsSectionCount.innerHTML = `${domainGroups.length} grupo${domainGroups.length !== 1 ? 's' : ''} &nbsp;&middot;&nbsp; <button class="action-btn close-tabs" data-action="close-all-open-tabs" style="font-size:11px;padding:3px 10px;">${ICONS.close} Fechar ${realTabs.length === 1 ? '1 aba' : `todas as ${realTabs.length} abas`}</button>`;
-    openTabsMissionsEl.innerHTML = domainGroups.map(g => renderDomainCard(g)).join('');
+    const filterText = activeGroupFilter !== 'all' || activeSearchQuery
+      ? `${visibleGroups.length} de ${domainGroups.length} grupo${domainGroups.length !== 1 ? 's' : ''}`
+      : `${domainGroups.length} grupo${domainGroups.length !== 1 ? 's' : ''}`;
+    openTabsSectionCount.innerHTML = `${filterText} &nbsp;&middot;&nbsp; <button class="action-btn close-tabs" data-action="close-all-open-tabs" style="font-size:11px;padding:3px 10px;">${ICONS.close} Fechar ${realTabs.length === 1 ? '1 aba' : `todas as ${realTabs.length} abas`}</button>`;
+    openTabsMissionsEl.innerHTML = visibleGroups.map(g => renderDomainCard(g)).join('');
     openTabsSection.style.display = 'block';
   } else if (openTabsSection) {
-    openTabsSection.style.display = 'none';
+    if (openTabsSectionTitle) openTabsSectionTitle.textContent = 'Nenhum resultado';
+    if (openTabsSectionCount) openTabsSectionCount.textContent = '0 grupos';
+    openTabsMissionsEl.innerHTML = `
+      <div class="missions-empty-state">
+        <div class="empty-title">Nada encontrado.</div>
+        <div class="empty-subtitle">Tente outro termo ou volte para todos os grupos.</div>
+      </div>
+    `;
+    openTabsSection.style.display = 'block';
   }
 
   // --- Footer stats ---
   const statTabs = document.getElementById('statTabs');
   if (statTabs) statTabs.textContent = openTabs.length;
+  const statGroups = document.getElementById('statGroups');
+  if (statGroups) statGroups.textContent = domainGroups.length;
+  const statCleanup = document.getElementById('statCleanup');
+  if (statCleanup) statCleanup.textContent = cleanupItems.length;
 
   // --- Check for duplicate Abas Médicas tabs ---
   checkTabOutDupes();
@@ -1435,6 +1848,12 @@ document.addEventListener('click', async (e) => {
 
   if (action === 'set-theme') {
     applyTheme(actionEl.dataset.themeValue);
+    return;
+  }
+
+  if (action === 'filter-group') {
+    activeGroupFilter = actionEl.dataset.groupKey || 'all';
+    await renderStaticDashboard();
     return;
   }
 
@@ -1697,6 +2116,12 @@ document.addEventListener('click', (e) => {
 
 // ---- Archive search — filter archived items as user types ----
 document.addEventListener('input', async (e) => {
+  if (e.target.id === 'tabSearch') {
+    activeSearchQuery = e.target.value.trim();
+    await renderStaticDashboard();
+    return;
+  }
+
   if (e.target.id !== 'archiveSearch') return;
 
   const q = e.target.value.trim().toLowerCase();

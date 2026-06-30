@@ -25,6 +25,8 @@ Transformar a nova aba do Chrome em uma visão clínica das abas abertas, agrupa
 - Não adicionar servidor, conta ou telemetria sem decisão explícita.
 - Manter o app leve: extensão Chrome pura, Manifest V3, sem build obrigatório.
 - Ao adicionar regras de agrupamento, preferir padrões claros por domínio, caminho de URL e título da aba.
+- Manter o cockpit clínico com busca, sidebar de grupos, painel Foco agora, Limpeza sugerida e status por aba.
+- Status de aba esperados: `Prontuário`, `Resolver`, `Responder`, `Estudar`, `Assistir`, `Revisar` e `Fechar provável`.
 
 ## Instalação Local
 
